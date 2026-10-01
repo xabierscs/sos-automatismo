@@ -1,0 +1,59 @@
+# Copia este fichero a:
+# %LOCALAPPDATA%\SOS-Automatismo\config\application-local.yml
+# Sustituye solo los placeholders. No anadas contrasenas ni tokens.
+sos:
+  cuadre-postventa:
+    # Tiene prioridad sobre Windows Credential Manager. Normalmente se configura con configure-credentials.bat.
+    workflow-api-key: "${CUADRE_POSTVENTA_RETOOL_API_KEY:}"
+  cuadre-tec:
+    # Variables de entorno tienen prioridad; normalmente se usa Credential Manager.
+    client-id: "${CUADRE_TEC_CLIENT_ID:}"
+    client-secret: "${CUADRE_TEC_CLIENT_SECRET:}"
+    resource: "${CUADRE_TEC_RESOURCE:}"
+    page-size: 1000
+    request-timeout: 30s
+    health-interval: 60s
+  aftersales:
+    enabled: true
+    username: "${INDITEX_USERNAME:${AFTERSALES_USERNAME:}}"
+    password: "${AFTERSALES_PASSWORD:}"
+    allow-insecure-tls: false
+    session-ttl: 45m
+    request-timeout: 15s
+  stripe:
+    # Los tokens se guardan normalmente con configure-credentials.bat.
+    ek-token: "${STRIPE_EK_TOKEN:}"
+    ej-token: "${STRIPE_EJ_TOKEN:}"
+    el-token: "${STRIPE_EL_TOKEN:}"
+    us-token: "${STRIPE_US_TOKEN:}"
+    uk-token: "${STRIPE_UK_TOKEN:}"
+  connections:
+    auto-start: true
+    interactive-sso-login: true
+    aws-profile: "your-sso-profile"
+    aws-region: "eu-west-1"
+    bastion-id: "i-xxxxxxxxxxxxxxxxx"
+    health-interval: 10s
+    connect-timeout: 3s
+    startup-grace: 60s
+    tunnels:
+      - id: "aurora"
+        service: AURORA
+        host: "aurora.example.internal"
+        remote-port: 3306
+        local-port: 3360
+        secret-name: "your-aurora-secret-name"
+        database: "YOUR_DATABASE"
+      - id: "opensearch"
+        service: OPENSEARCH
+        host: "opensearch.example.internal"
+        remote-port: 443
+        local-port: 9502
+        secret-name: "your-opensearch-secret-name"
+        health-path: "/_cluster/health"
+      - id: "importer"
+        service: IMPORTER
+        remote-port: 8080
+        local-port: 8081
+        ecs-cluster: "your-ecs-cluster"
+        ecs-service: "your-importer-service"

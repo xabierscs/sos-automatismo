@@ -1,0 +1,56 @@
+# Build outputs and dependencies
+target/
+frontend/node_modules/
+frontend/dist/
+frontend/*.tsbuildinfo
+coverage/
+frontend/coverage/
+
+# Runtime data and generated operational files
+result/
+logs/
+*.log
+*.jsonl
+*.mv.db
+*.trace.db
+*.sqlite
+*.sqlite3
+*.pid
+*.hprof
+hs_err_pid*
+replay_pid*
+
+# Local configuration and secrets
+config/application-local.yml
+config/application-local.yaml
+application-local.yml
+application-local.yaml
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+
+# IDE files
+.idea/
+.vscode/
+*.iml
+
+# Operating system files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Temporary and editor files
+*.tmp
+*.temp
+*.bak
+*.swp
+*.swo
+*~
+*.orig
+*.rej
