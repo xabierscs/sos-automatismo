@@ -59,7 +59,7 @@ Maven ejecuta automaticamente:
 Artefacto final:
 
 ```text
-target/sos-automatismo.jar
+backend/target/sos-automatismo.jar
 ```
 
 ## 3. Ejecucion local
@@ -781,7 +781,7 @@ Eliminar usuario de acceso Inditex y credenciales Aftersales:
 Compilar:
 
 ```powershell
-mvn clean package
+mvn -f backend/pom.xml clean package
 ```
 
 Ejecutar:
@@ -803,5 +803,5 @@ PowerShell ni copiar el launcher fuera del repositorio.
 Validar sin conexiones:
 
 ```powershell
-java -jar target\sos-automatismo.jar --sos.connections.auto-start=false
+java -jar backend\target\sos-automatismo.jar --sos.connections.auto-start=false
 ```

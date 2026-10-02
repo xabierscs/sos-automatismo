@@ -2,8 +2,11 @@ import { useEffect, useState } from "react";
 import {
   getDonationCancellation,
   inspectDonations,
+  reviewDonationCredit,
   startDonationCancellation,
   stopDonationCancellation,
+  updateDonationCredit,
+  type CreditReview,
   type DonationExecution,
   type DonationOrder,
 } from "../api/donations";
@@ -23,20 +26,63 @@ export function CancelDonationsPage() {
   const [confirming, setConfirming] = useState(false);
   const [toastClosed, setToastClosed] = useState(false);
   const [error, setError] = useState("");
+  const [creditReviews, setCreditReviews] = useState<
+    Record<string, CreditReview>
+  >({});
+  const [creditAction, setCreditAction] = useState("");
   const active =
     execution?.status === "PENDING" || execution?.status === "RUNNING";
+  const selectableOrders = orders.filter((order) => !cancellationLocked(order));
+  const allSelected =
+    selectableOrders.length > 0 && selected.size === selectableOrders.length;
 
   useEffect(() => {
     if (!active || !execution) return;
     const timer = window.setInterval(async () => {
       try {
-        setExecution(await getDonationCancellation(execution.id));
+        const next = await getDonationCancellation(execution.id);
+        setExecution(next);
+        if (next.status !== "PENDING" && next.status !== "RUNNING") {
+          window.clearInterval(timer);
+          await refreshOrders(orders.map((order) => order.orderId));
+        }
       } catch (reason) {
         setError(message(reason, "No se pudo consultar el progreso"));
       }
     }, 1000);
     return () => window.clearInterval(timer);
   }, [active, execution?.id]);
+
+  async function refreshOrders(ids: string[]) {
+    setLoading(true);
+    setSelected(new Set());
+    setCreditReviews({});
+    try {
+      const refreshed: DonationOrder[] = [];
+      for (let index = 0; index < ids.length; index++) {
+        setInspectionProgress({
+          current: index + 1,
+          total: ids.length,
+          orderId: ids[index],
+        });
+        const [order] = await inspectDonations([ids[index]]);
+        if (order) {
+          refreshed.push(order);
+          setOrders([...refreshed]);
+        }
+      }
+    } catch (reason) {
+      setError(
+        message(
+          reason,
+          "La operación terminó, pero no se pudo refrescar el resultado final",
+        ),
+      );
+    } finally {
+      setLoading(false);
+      setInspectionProgress(null);
+    }
+  }
 
   async function inspect() {
     const ids = parseIds(input);
@@ -49,6 +95,7 @@ export function CancelDonationsPage() {
     setExecution(null);
     setOrders([]);
     setSelected(new Set());
+    setCreditReviews({});
     try {
       const result: DonationOrder[] = [];
       for (let index = 0; index < ids.length; index++) {
@@ -89,12 +136,65 @@ export function CancelDonationsPage() {
   }
 
   function toggle(orderId: string) {
+    if (active) return;
+    const order = orders.find((item) => item.orderId === orderId);
+    if (order && cancellationLocked(order)) return;
     setSelected((current) => {
       const next = new Set(current);
       if (next.has(orderId)) next.delete(orderId);
       else next.add(orderId);
       return next;
     });
+  }
+
+  function toggleAll() {
+    if (active) return;
+    setSelected(
+      allSelected
+        ? new Set()
+        : new Set(
+            orders
+              .filter((order) => !cancellationLocked(order))
+              .map((order) => order.orderId),
+          ),
+    );
+  }
+
+  async function reviewCredit(orderId: string) {
+    setCreditAction(orderId);
+    setError("");
+    try {
+      const review = await reviewDonationCredit(orderId);
+      setCreditReviews((current) => ({ ...current, [orderId]: review }));
+    } catch (reason) {
+      setError(message(reason, "No se pudo revisar el crédito"));
+    } finally {
+      setCreditAction("");
+    }
+  }
+
+  async function updateCredit(orderId: string) {
+    const review = creditReviews[orderId];
+    if (!review) return;
+    setCreditAction(orderId);
+    setError("");
+    try {
+      const cancellation = await updateDonationCredit(review);
+      setOrders((current) =>
+        current.map((order) =>
+          order.orderId === orderId ? { ...order, cancellation } : order,
+        ),
+      );
+      setCreditReviews((current) => {
+        const next = { ...current };
+        delete next[orderId];
+        return next;
+      });
+    } catch (reason) {
+      setError(message(reason, "No se pudo actualizar el crédito"));
+    } finally {
+      setCreditAction("");
+    }
   }
 
   return (
@@ -184,6 +284,23 @@ export function CancelDonationsPage() {
               {selected.size} / {orders.length} SELECCIONADOS
             </span>
           </div>
+          <div className="selection-toolbar">
+            <div>
+              <span>SELECCIÓN</span>
+              <strong>
+                {String(selected.size).padStart(2, "0")} /{" "}
+                {String(orders.length).padStart(2, "0")}
+              </strong>
+            </div>
+            <button
+              className="secondary"
+              type="button"
+              onClick={toggleAll}
+              disabled={active}
+            >
+              {allSelected ? "DESELECCIONAR TODOS" : "SELECCIONAR TODOS"}
+            </button>
+          </div>
           <div className="donation-list">
             {orders.map((order, index) => {
               const result = execution?.results.find(
@@ -191,17 +308,30 @@ export function CancelDonationsPage() {
               );
               const current =
                 execution?.currentOrderId === order.orderId && active;
+              const persisted = order.cancellation;
+              const review = creditReviews[order.orderId];
+              const completedPreviously =
+                persisted?.operationStatus === "COMPLETED";
+              const reviewPending =
+                persisted?.operationStatus === "REVIEW_REQUIRED";
+              const canReview = reviewPending && !!persisted?.creditId;
+              const externalCredit = !persisted && !!order.creditId;
               return (
                 <article
-                  className={`donation-card ${current ? "donation-current" : ""}`}
+                  className={`donation-card${active ? "" : " donation-card-selectable"}${selected.has(order.orderId) ? " donation-card-selected" : ""}${current ? " donation-current" : ""}`}
                   key={order.orderId}
+                  onClick={() => toggle(order.orderId)}
                 >
-                  <label className="donation-select">
+                  <label
+                    className="donation-select"
+                    onClick={(event) => event.stopPropagation()}
+                  >
                     <input
                       type="checkbox"
                       checked={selected.has(order.orderId)}
                       onChange={() => toggle(order.orderId)}
-                      disabled={active}
+                      disabled={active || cancellationLocked(order)}
+                      aria-label={`Seleccionar donación ${order.orderId}`}
                     />
                     <span>{String(index + 1).padStart(2, "0")}</span>
                   </label>
@@ -242,20 +372,67 @@ export function CancelDonationsPage() {
                       <dt>CREDIT STATUS</dt>
                       <dd>
                         {result?.creditStatus ??
+                          review?.creditStatus ??
+                          persisted?.creditStatus ??
                           (current ? execution?.currentCreditStatus : null) ??
                           "-"}
                       </dd>
                     </div>
                   </dl>
                   <div
-                    className={`donation-state ${result?.success ? "state-complete" : current ? "state-running" : ""}`}
+                    className={`donation-state ${result?.success || completedPreviously || externalCredit ? "state-complete" : current ? "state-running" : reviewPending ? "state-review" : ""}`}
                   >
                     {result?.success
                       ? "COMPLETADO"
-                      : current
-                        ? stage(execution.stage)
-                        : "SIN PROCESAR"}
+                      : completedPreviously
+                        ? "YA DEVUELTO"
+                        : externalCredit
+                          ? "DEVOLUCIÓN DETECTADA"
+                          : current
+                            ? stage(execution.stage)
+                            : reviewPending
+                              ? canReview
+                                ? "REVISAR CRÉDITO"
+                                : "ESPERANDO CREDIT ID"
+                              : "SIN PROCESAR"}
                   </div>
+                  {persisted && (
+                    <div
+                      className="donation-history"
+                      onClick={(event) => event.stopPropagation()}
+                    >
+                      <span>HISTÓRICO DE ESTA HERRAMIENTA</span>
+                      <p>{persisted.message}</p>
+                      <small>
+                        Última actualización: {formatDate(persisted.updatedAt)}
+                      </small>
+                      {review && (
+                        <strong>
+                          Resultado revisado:{" "}
+                          {review.creditStatus || "SIN ESTADO"}
+                        </strong>
+                      )}
+                      {canReview && (
+                        <div className="donation-credit-actions">
+                          <button
+                            type="button"
+                            className="secondary"
+                            disabled={creditAction === order.orderId}
+                            onClick={() => void reviewCredit(order.orderId)}
+                          >
+                            REVISAR CREDIT
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!review || creditAction === order.orderId}
+                            onClick={() => void updateCredit(order.orderId)}
+                          >
+                            UPDATE CREDIT
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </article>
               );
             })}
@@ -414,6 +591,16 @@ function parseIds(value: string) {
         .filter(Boolean),
     ),
   ];
+}
+function cancellationLocked(order: DonationOrder) {
+  const cancellation = order.cancellation;
+  return (
+    !!order.creditId ||
+    (!!cancellation &&
+      (cancellation.operationStatus === "COMPLETED" ||
+        cancellation.operationStatus === "REVIEW_REQUIRED" ||
+        !!cancellation.cancellationAcceptedAt))
+  );
 }
 function message(reason: unknown, fallback: string) {
   return reason instanceof Error ? reason.message : fallback;

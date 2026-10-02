@@ -1,7 +1,7 @@
 $ErrorActionPreference = "Stop"
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$jar = Join-Path $projectRoot "target\sos-automatismo.jar"
+$jar = Join-Path $projectRoot "backend\target\sos-automatismo.jar"
 $configFile = Join-Path $env:LOCALAPPDATA "SOS-Automatismo\config\application-local.yml"
 $webPort = 18080
 $ports = @($webPort, 3360, 9502, 8081)
@@ -48,7 +48,7 @@ function Stop-SosProcesses {
 }
 
 if (-not (Test-Path -LiteralPath $jar)) {
-    Write-Error "No se encuentra $jar. Ejecute primero: mvn clean package"
+    Write-Error "No se encuentra $jar. Ejecute primero: mvn -f backend/pom.xml clean package"
     exit 1
 }
 

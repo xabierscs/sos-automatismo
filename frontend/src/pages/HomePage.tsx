@@ -1,3 +1,8 @@
+import { useEffect, useState } from "react";
+import { getSystemStatus, type SystemStatus } from "../api/system";
+
+const STATUS_POLL_INTERVAL_MS = 4000;
+
 type Tool = {
   code: string;
   title: string;
@@ -135,10 +140,51 @@ function ToolCard({ tool, number }: { tool: Tool; number: string }) {
 }
 
 export function HomePage() {
+  const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
+  const [statusUnavailable, setStatusUnavailable] = useState(false);
   const toolCount = categories.reduce(
     (total, category) => total + category.tools.length,
     0,
   );
+  const allConnected =
+    systemStatus !== null &&
+    systemStatus.services.length > 0 &&
+    systemStatus.services.every((service) => service.state === "CONNECTED");
+  const statusLabel = allConnected
+    ? "Todo disponible"
+    : systemStatus === null && !statusUnavailable
+      ? "Comprobando sistema"
+      : "Revisar conexiones";
+
+  useEffect(() => {
+    let active = true;
+
+    async function refreshStatus() {
+      try {
+        const nextStatus = await getSystemStatus();
+        if (active) {
+          setSystemStatus(nextStatus);
+          setStatusUnavailable(false);
+        }
+      } catch {
+        if (active) {
+          setSystemStatus(null);
+          setStatusUnavailable(true);
+        }
+      }
+    }
+
+    void refreshStatus();
+    const timer = window.setInterval(
+      () => void refreshStatus(),
+      STATUS_POLL_INTERVAL_MS,
+    );
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
   return (
     <main className="portal-page">
       <nav className="portal-nav" aria-label="Navegación principal">
@@ -165,6 +211,18 @@ export function HomePage() {
             Herramientas locales para supervisar, consultar y conciliar la
             operación de PreOwned.
           </p>
+          <a
+            className={`home-system-status ${allConnected ? "is-available" : "is-warning"}`}
+            href="/status"
+            aria-label={`${statusLabel}. Ver estado del sistema`}
+          >
+            <span className="home-system-status-dot" aria-hidden="true" />
+            <span>
+              <small>ESTADO DEL SISTEMA</small>
+              <strong>{statusLabel}</strong>
+            </span>
+            <b aria-hidden="true">↗</b>
+          </a>
           <dl>
             <div>
               <dt>CATEGORÍAS</dt>

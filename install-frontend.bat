@@ -89,7 +89,7 @@ echo Dependencias: frontend\node_modules
 echo Build:         frontend\dist
 echo.
 echo Para incluir este frontend en el JAR ejecute:
-echo   mvn clean package
+echo   mvn -f backend/pom.xml clean package
 echo.
 exit /b 0
 

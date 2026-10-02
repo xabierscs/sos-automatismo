@@ -62,8 +62,18 @@ export async function startGridOperation(
   );
 }
 
-export async function getGridCounts(): Promise<GridCounts> {
-  const response = await fetch("/api/descuadre-grids/sessions/counts");
+export type GridCountKey = keyof GridCounts;
+
+const COUNT_PATHS: Record<GridCountKey, string> = {
+  activeNotIndexed: "active-not-indexed",
+  inactiveIndexed: "inactive-indexed",
+  groupsWithoutActiveProducts: "groups-without-active-products",
+};
+
+export async function getGridCount(key: GridCountKey): Promise<number> {
+  const response = await fetch(
+    `/api/descuadre-grids/sessions/counts/${COUNT_PATHS[key]}`,
+  );
   if (!response.ok) {
     const body = await response
       .json()
