@@ -30,16 +30,16 @@ describe("GridMismatchPage", () => {
       .spyOn(globalThis, "fetch")
       .mockImplementation((input) => {
         const url = String(input);
-        const body = url.endsWith("/counts")
-          ? {
-              activeNotIndexed: 3,
-              inactiveIndexed: 2,
-              groupsWithoutActiveProducts: 1,
-            }
-          : session;
+        const body = url.endsWith("active-not-indexed")
+          ? 3
+          : url.endsWith("inactive-indexed")
+            ? 2
+            : url.endsWith("groups-without-active-products")
+              ? 1
+              : session;
         return Promise.resolve(
           new Response(JSON.stringify(body), {
-            status: url.endsWith("/counts") ? 200 : 201,
+            status: url.includes("/counts/") ? 200 : 201,
             headers: { "Content-Type": "application/json" },
           }),
         );
@@ -50,6 +50,9 @@ describe("GridMismatchPage", () => {
     expect(
       await screen.findByRole("button", { name: "REFRESCAR CONTEOS" }),
     ).toBeInTheDocument();
+    expect(await screen.findByText("3")).toBeInTheDocument();
+    expect(await screen.findByText("2")).toBeInTheDocument();
+    expect(await screen.findByText("1")).toBeInTheDocument();
     fireEvent.click(screen.getByText("ZARA UK"));
     fireEvent.click(screen.getByText("ZARA US"));
     fireEvent.click(screen.getByRole("button", { name: /LANZAR CLEAN/ }));

@@ -9,8 +9,8 @@ if (-not (Test-Path -LiteralPath $runBat)) {
     throw "No se encuentra el launcher: $runBat"
 }
 
-if (-not (Test-Path -LiteralPath (Join-Path $projectRoot "target\sos-automatismo.jar"))) {
-    Write-Warning "El JAR aun no existe. Ejecute 'mvn clean package' antes del primer arranque."
+if (-not (Test-Path -LiteralPath (Join-Path $projectRoot "backend\target\sos-automatismo.jar"))) {
+    Write-Warning "El JAR aun no existe. Ejecute 'mvn -f backend/pom.xml clean package' antes del primer arranque."
 }
 
 $shell = New-Object -ComObject WScript.Shell

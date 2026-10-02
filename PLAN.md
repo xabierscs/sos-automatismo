@@ -134,7 +134,6 @@ Se recomienda mantener un unico repositorio con dos modulos principales:
 
 ```text
 sos-automatismo/
-├── pom.xml
 ├── PLAN.md
 ├── README.md
 ├── run.bat
@@ -153,21 +152,23 @@ sos-automatismo/
 │       ├── features/
 │       ├── pages/
 │       └── main.tsx
-└── src/main/
-    ├── java/com/inditex/sos/
-    │   ├── SosAutomatismoApplication.java
-    │   ├── config/
-    │   ├── connection/
-    │   ├── aftersales/
-    │   ├── grids/
-    │   ├── reports/
-    │   ├── logging/
-    │   └── shared/
-    └── resources/
-        ├── application.yml
-        ├── static/               # build generado de React
-        └── config/
-            └── tunnels.yaml      # compatibilidad temporal
+└── backend/
+    ├── pom.xml
+    └── src/main/
+        ├── java/com/inditex/sos/
+        │   ├── SosAutomatismoApplication.java
+        │   ├── config/
+        │   ├── connection/
+        │   ├── aftersales/
+        │   ├── grids/
+        │   ├── reports/
+        │   ├── logging/
+        │   └── shared/
+        └── resources/
+            ├── application.yml
+            ├── static/           # build generado de React
+            └── config/
+                └── tunnels.yaml  # compatibilidad temporal
 ```
 
 Inicialmente se puede mantener un unico modulo Maven para reducir complejidad. El build de Maven compilara React y copiara `frontend/dist` a los recursos estaticos incluidos en el JAR.
@@ -612,7 +613,7 @@ Hasta implementar Windows Credential Manager, se puede arrancar con:
 ```powershell
 $env:INDITEX_USERNAME = "usuario"
 $env:AFTERSALES_PASSWORD = "contrasena"
-java -jar target\sos-automatismo.jar
+java -jar backend\target\sos-automatismo.jar
 ```
 
 La API de configuracion nunca devolvera el valor de una contrasena existente. Solo devolvera `passwordConfigured: true`.
@@ -751,13 +752,13 @@ El build final ejecutara:
 Resultado:
 
 ```text
-target/sos-automatismo.jar
+backend/target/sos-automatismo.jar
 ```
 
 Ejecucion:
 
 ```bash
-java -jar target/sos-automatismo.jar
+java -jar backend/target/sos-automatismo.jar
 ```
 
 La aplicacion estara disponible inicialmente en:
@@ -827,7 +828,7 @@ Si en el futuro la aplicacion se expone en red a varios usuarios, sera obligator
 
 ### Hito 0: linea base
 
-- Compilar el proyecto actual con `mvn clean package`.
+- Compilar el proyecto actual con `mvn -f backend/pom.xml clean package`.
 - Ejecutar los workflows actuales y guardar resultados de referencia.
 - Documentar tiempos, numero de filas y errores conocidos.
 - Identificar todas las claves y endpoints Retool para retirarlos posteriormente.
@@ -850,8 +851,8 @@ Criterio de aceptacion:
 
 Criterio de aceptacion:
 
-- `mvn clean package` genera un JAR ejecutable.
-- `java -jar target/sos-automatismo.jar` inicia Spring.
+- `mvn -f backend/pom.xml clean package` genera un JAR ejecutable.
+- `java -jar backend/target/sos-automatismo.jar` inicia Spring.
 - `GET /api/system/status` responde aunque no existan conexiones.
 
 ### Hito 2: orquestador de conexiones
