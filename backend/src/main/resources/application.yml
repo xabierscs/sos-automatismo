@@ -72,8 +72,9 @@ sos:
     retool-url: ${DONATE_RETOOL_URL:https://preowned.tools.inditex.com/retool/v1/workflows/2c83a68b-8691-40a7-bd33-4faf9110a3cf/startTrigger}
     cancel-url: ${DONATE_CANCEL_URL:https://apigw-swapi.za.apps.ieec1ocp1.ecommerce.inditex.grp/api/preowned-donate/2/store/{storeId}/donate/{order}/cancel}
     credit-url: ${DONATE_CREDIT_URL:https://int.za.ieec1zapigwlb1.central.inditex.grp/mecalphaser/api/rest/private/v3/psp/credit/{creditId}}
+    database-path: ${DONATE_DATABASE_PATH:result/cancelar-donaciones/cancelar-donaciones}
     request-timeout: ${DONATE_REQUEST_TIMEOUT:30s}
-    poll-interval: ${DONATE_POLL_INTERVAL:2s}
+    poll-interval: ${DONATE_POLL_INTERVAL:5s}
   connections:
     auto-start: true
     interactive-sso-login: true

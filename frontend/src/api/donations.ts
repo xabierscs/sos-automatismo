@@ -11,6 +11,35 @@ export interface DonationOrder {
   amountValue: number | null;
   currency: string;
   exponent: number | null;
+  cancellation?: DonationCancellationRecord | null;
+}
+
+export interface DonationCancellationRecord {
+  orderId: string;
+  storeId: string;
+  marketIso: string;
+  donationType: string;
+  donationStatus: string;
+  operationStatus: string;
+  cancellationHttpStatus: number | null;
+  creditId: string | null;
+  creditStatus: string | null;
+  message: string;
+  executionId: string;
+  requestedAt: string;
+  cancellationAcceptedAt: string | null;
+  creditFoundAt: string | null;
+  creditVerifiedAt: string | null;
+  lastCreditCheckAt: string | null;
+  updatedAt: string;
+  reviewRequired: boolean;
+}
+
+export interface CreditReview {
+  orderId: string;
+  creditId: string;
+  creditStatus: string;
+  checkedAt: string;
 }
 
 export interface DonationResult {
@@ -75,5 +104,32 @@ export async function stopDonationCancellation(id: string) {
     await fetch(`/api/donations/cancellations/executions/${id}/cancel`, {
       method: "POST",
     }),
+  );
+}
+
+export async function reviewDonationCredit(orderId: string) {
+  return read<CreditReview>(
+    await fetch(
+      `/api/donations/cancellations/orders/${orderId}/credit/review`,
+      {
+        method: "POST",
+      },
+    ),
+  );
+}
+
+export async function updateDonationCredit(review: CreditReview) {
+  return read<DonationCancellationRecord>(
+    await fetch(
+      `/api/donations/cancellations/orders/${review.orderId}/credit`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          creditId: review.creditId,
+          creditStatus: review.creditStatus,
+        }),
+      },
+    ),
   );
 }

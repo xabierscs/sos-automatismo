@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -36,7 +37,19 @@ public class DonationCancellationController {
         return ResponseEntity.accepted().body(ExecutionResponse.from(service.cancel(id)));
     }
 
+    @PostMapping("/orders/{orderId}/credit/review")
+    public DonationCancellationService.CreditReview reviewCredit(@PathVariable String orderId) {
+        return service.reviewCredit(orderId);
+    }
+
+    @PutMapping("/orders/{orderId}/credit")
+    public DonationCancellationRecord updateCredit(@PathVariable String orderId,
+            @RequestBody UpdateCreditRequest request) {
+        return service.updateCredit(orderId, request.creditId(), request.creditStatus());
+    }
+
     public record OrdersRequest(@NotEmpty List<String> orderIds) { }
+    public record UpdateCreditRequest(String creditId, String creditStatus) { }
     public record ExecutionResponse(UUID id, DonationExecution.Status status, String stage, String message,
             String currentOrderId, String currentCreditId, String currentCreditStatus, int total, int processed,
             int percent, List<DonationExecution.OrderResult> results, Instant createdAt, Instant startedAt,

@@ -28,14 +28,16 @@ public class DonationCancellationService {
     private final DonateCredentialsProvider credentialsProvider;
     private final DonateCancellationProperties properties;
     private final OperationalLogRepository logs;
+    private final DonationCancellationRepository repository;
     private final Map<UUID, DonationExecution> executions = new ConcurrentHashMap<>();
     private final AtomicBoolean running = new AtomicBoolean();
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
     public DonationCancellationService(DonateCancellationClient client, DonateCredentialsProvider credentialsProvider,
-            DonateCancellationProperties properties, OperationalLogRepository logs) {
+            DonateCancellationProperties properties, OperationalLogRepository logs,
+            DonationCancellationRepository repository) {
         this.client = client; this.credentialsProvider = credentialsProvider;
-        this.properties = properties; this.logs = logs;
+        this.properties = properties; this.logs = logs; this.repository = repository;
     }
 
     public List<DonationOrder> inspect(List<String> requestedIds) {
@@ -48,7 +50,9 @@ public class DonationCancellationService {
                     orderId, null, null, () -> client.queryOrder(orderId, credentials.retoolApiKey()));
             JsonNode row = firstRow(response.body());
             if (row == null) throw new IllegalArgumentException("No se encontro la donacion " + orderId);
-            orders.add(toOrder(orderId, row));
+            DonationOrder order = toOrder(orderId, row);
+            repository.reconcileCredit(orderId, order.creditId());
+            orders.add(withCancellation(order, repository.find(orderId)));
         }
         return orders;
     }
@@ -56,6 +60,15 @@ public class DonationCancellationService {
     public DonationExecution start(List<String> requestedIds) {
         List<String> orderIds = distinct(requestedIds);
         if (orderIds.isEmpty()) throw new IllegalArgumentException("Selecciona al menos una donacion");
+        for (String orderId : orderIds) {
+            DonationCancellationRecord previous = repository.find(orderId);
+            if (previous != null && (previous.cancellationAcceptedAt() != null
+                    || DonationCancellationRepository.COMPLETED.equals(previous.operationStatus())
+                    || DonationCancellationRepository.REVIEW_REQUIRED.equals(previous.operationStatus()))) {
+                throw new IllegalStateException("La donacion " + orderId
+                        + " ya fue cancelada por esta herramienta; revisa su credito en lugar de repetir la cancelacion");
+            }
+        }
         if (!running.compareAndSet(false, true)) throw new IllegalStateException("Ya existe una cancelacion de donaciones en curso");
         DonationExecution execution = new DonationExecution(orderIds.size());
         executions.put(execution.id(), execution);
@@ -89,9 +102,11 @@ public class DonationCancellationService {
             log(logId, sequence, "INFO", execution.message(), null, null, null);
         } catch (CancellationRequested exception) {
             execution.cancelled();
+            persistIncomplete(execution, execution.message());
             log(logId, sequence, "WARN", execution.message(), execution.currentOrderId(), null, execution.currentCreditId());
         } catch (Exception exception) {
             execution.failed(safeMessage(exception));
+            persistIncomplete(execution, execution.message());
             log(logId, sequence, "ERROR", execution.message(), execution.currentOrderId(), null, execution.currentCreditId());
         } finally {
             running.set(false);
@@ -109,14 +124,21 @@ public class DonationCancellationService {
         if (row == null) throw new IllegalArgumentException("No se encontro la donacion " + orderId);
         DonationOrder order = toOrder(orderId, row);
         if (order.storeId().isBlank()) throw new IllegalStateException("La donacion " + orderId + " no tiene storeId");
+        if (order.creditId() != null && !order.creditId().isBlank()) {
+            throw new IllegalStateException("La donacion " + orderId
+                    + " ya tiene creditId; no se repetira la cancelacion");
+        }
+        repository.requested(order, execution.id().toString());
 
         execution.progress("CANCELLATION", "Cancelando donacion " + orderId, orderId, order.creditId(), null, base + span / 4);
-        api(logId, sequence, "CANCELLATION", "PATCH", cancelEndpoint(order), 1, orderId, order.storeId(),
+        ApiResponse cancellation = api(logId, sequence, "CANCELLATION", "PATCH", cancelEndpoint(order), 1, orderId, order.storeId(),
                 order.creditId(), () -> client.cancel(orderId, order.storeId(), credentials.cancellationAuthorization()));
+        repository.cancellationAccepted(orderId, cancellation.statusCode());
 
         String creditId = order.creditId();
         int attempt = 0;
         while (creditId == null || creditId.isBlank()) {
+            repository.waitingCredit(orderId);
             ensureRunning(execution);
             sleep();
             attempt++;
@@ -130,6 +152,7 @@ public class DonationCancellationService {
                         orderId, order.storeId(), null);
             }
         }
+        repository.creditFound(orderId, creditId);
 
         String creditStatus = null;
         attempt = 0;
@@ -151,6 +174,7 @@ public class DonationCancellationService {
                     "CREDIT_STATUS_POLL result=WAITING attempt=" + attempt + " creditStatus=" + value(creditStatus),
                     orderId, order.storeId(), creditId);
         }
+        repository.creditChecked(orderId, creditId, creditStatus, true);
 
         execution.addResult(new DonationExecution.OrderResult(orderId, order.storeId(), true, creditId, creditStatus, null));
         execution.progress("ORDER_COMPLETED", orderId + " cancelado y credito completado", orderId,
@@ -220,8 +244,58 @@ public class DonationCancellationService {
         return new DonationOrder(requestedId, text(row, "storeId"), text(row, "status"), nullable(text(row, "creditId")),
                 date(row, "createdDate"), date(row, "updatedDate"), text(row, "marketIso"), text(row, "donationType"),
                 name, amount.path("value").isNumber() ? amount.path("value").asLong() : null,
-                text(amount, "currency"), amount.path("exponent").isNumber() ? amount.path("exponent").asInt() : null);
+                text(amount, "currency"), amount.path("exponent").isNumber() ? amount.path("exponent").asInt() : null,
+                null);
     }
+    private static DonationOrder withCancellation(DonationOrder order, DonationCancellationRecord cancellation) {
+        return new DonationOrder(order.orderId(), order.storeId(), order.status(), order.creditId(),
+                order.createdDate(), order.updatedDate(), order.marketIso(), order.donationType(),
+                order.customerName(), order.amountValue(), order.currency(), order.exponent(), cancellation);
+    }
+
+    public CreditReview reviewCredit(String orderId) {
+        DonationCancellationRecord record = requiredRecord(orderId);
+        if (record.creditId() == null || record.creditId().isBlank()) {
+            throw new IllegalStateException("El pedido " + orderId + " no tiene creditId guardado");
+        }
+        String logId = createLog(UUID.randomUUID(), "REVIEW_DONATION_CREDIT");
+        AtomicLong sequence = new AtomicLong();
+        ApiResponse response = api(logId, sequence, "CREDIT_REVIEW", "GET",
+                properties.getCreditUrl().replace("{creditId}", record.creditId()), 1, orderId,
+                record.storeId(), record.creditId(), () -> client.credit(record.creditId(),
+                        credentialsProvider.get().creditAuthorization()));
+        String status = text(response.body().path("creditStatus"), "description");
+        return new CreditReview(orderId, record.creditId(), status, Instant.now());
+    }
+
+    public DonationCancellationRecord updateCredit(String orderId, String creditId, String creditStatus) {
+        DonationCancellationRecord record = requiredRecord(orderId);
+        if (!java.util.Objects.equals(record.creditId(), creditId)) {
+            throw new IllegalArgumentException("El creditId revisado no coincide con el guardado");
+        }
+        repository.creditChecked(orderId, creditId, creditStatus, true);
+        return repository.find(orderId);
+    }
+
+    private DonationCancellationRecord requiredRecord(String orderId) {
+        DonationCancellationRecord record = repository.find(orderId);
+        if (record == null) throw new IllegalArgumentException("No existe historial de cancelacion para " + orderId);
+        return record;
+    }
+
+    private void persistIncomplete(DonationExecution execution, String error) {
+        if (execution.currentOrderId() == null) return;
+        DonationCancellationRecord record = repository.find(execution.currentOrderId());
+        if (record == null) return;
+        if (record.cancellationAcceptedAt() != null || record.creditId() != null) {
+            repository.reviewRequired(execution.currentOrderId(),
+                    error + ". Revisa el creditId y actualiza su estado.");
+        } else {
+            repository.failed(execution.currentOrderId(), error);
+        }
+    }
+
+    public record CreditReview(String orderId, String creditId, String creditStatus, Instant checkedAt) { }
     private static JsonNode firstRow(JsonNode root) {
         if (root == null || root.isMissingNode() || root.isNull() || root.isTextual()) return null;
         if (root.isArray()) return root.isEmpty() ? null : root.get(0);

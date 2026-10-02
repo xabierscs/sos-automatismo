@@ -33,6 +33,10 @@ Centraliza herramientas de soporte operativo, conciliaciones, logs y gestión de
   crédito devuelve `creditStatus.description=COMPLETED`.
 - El progreso de Cancelar Donaciones permanece en la esquina inferior derecha y cada petición externa,
   incluidos los sondeos, se registra de forma estructurada sin guardar credenciales ni cabeceras sensibles.
+- Cancelar Donaciones mantiene un H2 independiente en `result/cancelar-donaciones`. La consulta previa indica
+  si un pedido ya fue completado por la herramienta. Si una sesión se interrumpe después de cancelar, el pedido
+  queda como `REVIEW_REQUIRED`; **Revisar Credit** consulta el crédito guardado y **Update Credit** persiste el
+  estado revisado, marcándolo completado cuando corresponde.
 - El explorador `/system/logs` consulta el histórico operativo persistido en H2 bajo `result/logs`.
 
 ## Requisitos
