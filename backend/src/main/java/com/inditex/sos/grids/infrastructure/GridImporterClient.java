@@ -53,12 +53,23 @@ public class GridImporterClient {
                 .build();
         HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
-            throw new IOException("HTTP " + response.statusCode() + " - " + response.body());
+            throw new GridImporterException(response.statusCode(), response.body());
         }
         return response.body();
     }
 
     private static String idsBody(List<Long> ids) {
         return "{\"productIds\":[" + ids.stream().map(String::valueOf).reduce((a, b) -> a + "," + b).orElse("") + "]}";
+    }
+
+    public static class GridImporterException extends IOException {
+        private final int statusCode;
+
+        GridImporterException(int statusCode, String body) {
+            super("HTTP " + statusCode + (body == null || body.isBlank() ? "" : " - " + body));
+            this.statusCode = statusCode;
+        }
+
+        public int statusCode() { return statusCode; }
     }
 }

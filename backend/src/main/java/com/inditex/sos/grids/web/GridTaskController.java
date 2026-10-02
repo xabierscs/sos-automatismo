@@ -34,6 +34,21 @@ public class GridTaskController {
         return service.counts();
     }
 
+    @GetMapping("/counts/active-not-indexed")
+    public long activeNotIndexedCount() {
+        return service.activeNotIndexedCount();
+    }
+
+    @GetMapping("/counts/inactive-indexed")
+    public long inactiveIndexedCount() {
+        return service.inactiveIndexedCount();
+    }
+
+    @GetMapping("/counts/groups-without-active-products")
+    public long groupsWithoutActiveProductsCount() {
+        return service.groupsWithoutActiveProductsCount();
+    }
+
     @PostMapping("/{id}/operations")
     public ResponseEntity<GridTaskSessionResponse> start(@PathVariable UUID id,
             @Valid @RequestBody StartGridOperationRequest request) {

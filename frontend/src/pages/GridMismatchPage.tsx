@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import {
   createGridSession,
-  getGridCounts,
+  getGridCount,
   getGridSession,
   startGridOperation,
   type GridMarket,
   type GridOperation,
   type GridTaskSession,
   type GridCounts,
+  type GridCountKey,
 } from "../api/grids";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 
@@ -27,7 +28,7 @@ export function GridMismatchPage() {
   const [pendingOperation, setPendingOperation] =
     useState<GridOperation | null>(null);
   const [error, setError] = useState("");
-  const [counts, setCounts] = useState<GridCounts | null>(null);
+  const [counts, setCounts] = useState<Partial<GridCounts>>({});
   const [countsError, setCountsError] = useState("");
   const [refreshingCounts, setRefreshingCounts] = useState(false);
   const logRef = useRef<HTMLDivElement>(null);
@@ -52,18 +53,23 @@ export function GridMismatchPage() {
 
   async function refreshCounts() {
     setRefreshingCounts(true);
-    try {
-      setCounts(await getGridCounts());
-      setCountsError("");
-    } catch (reason) {
-      setCountsError(
-        reason instanceof Error
-          ? reason.message
-          : "No se pudieron cargar los conteos",
-      );
-    } finally {
-      setRefreshingCounts(false);
+    setCounts({});
+    setCountsError("");
+    const keys: GridCountKey[] = [
+      "activeNotIndexed",
+      "inactiveIndexed",
+      "groupsWithoutActiveProducts",
+    ];
+    const results = await Promise.allSettled(
+      keys.map(async (key) => {
+        const value = await getGridCount(key);
+        setCounts((current) => ({ ...current, [key]: value }));
+      }),
+    );
+    if (results.some((result) => result.status === "rejected")) {
+      setCountsError("No se pudieron cargar todos los conteos");
     }
+    setRefreshingCounts(false);
   }
 
   useEffect(() => {

@@ -4,6 +4,7 @@ import com.inditex.sos.grids.domain.GridMarket;
 import com.inditex.sos.grids.domain.GridTaskSession;
 import com.inditex.sos.grids.domain.GridTaskSession.Operation;
 import com.inditex.sos.grids.infrastructure.GridImporterClient;
+import com.inditex.sos.grids.infrastructure.GridImporterClient.GridImporterException;
 import com.inditex.sos.grids.web.GridCountsResponse;
 import com.inditex.sos.logs.infrastructure.OperationalLogRepository;
 import com.inditex.sos.reports.infrastructure.AuroraConnectionFactory;
@@ -22,9 +23,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
@@ -32,10 +31,13 @@ import org.springframework.stereotype.Service;
 @Service
 public class GridTaskService {
     private static final int BATCH_SIZE = 10;
+    private static final int CONFLICT_RETRIES = 3;
+    private static final long CONFLICT_RETRY_SECONDS = 30;
+    private static final long CLEAN_SETTLE_SECONDS = 30;
     private static final Path LOG_ROOT = Path.of("logs", "descuadre-grids");
     private static final DateTimeFormatter LOG_DATE = DateTimeFormatter.ofPattern("yyyyMMdd");
     private static final DateTimeFormatter LOG_TIME = DateTimeFormatter.ofPattern("HH-mm");
-    private static final DateTimeFormatter LOG_FILE_TIME = DateTimeFormatter.ofPattern("HH-mm-ss");
+    private static final DateTimeFormatter LOG_FILE_TIME = DateTimeFormatter.ofPattern("HH-mm-ss-SSS");
     private final AuroraConnectionFactory connectionFactory;
     private final GridImporterClient importerClient;
     private final OperationalLogRepository logRepository;
@@ -67,43 +69,61 @@ public class GridTaskService {
         if (!operationRunning.compareAndSet(false, true)) {
             throw new GridOperationInProgressException("Ya hay una operacion de Descuadre Grids en curso");
         }
-        if (operation == Operation.CLEAN && markets.isEmpty()) {
+        try {
+            if (operation == Operation.CLEAN && markets.isEmpty()) {
+                throw new IllegalArgumentException("Selecciona al menos un mercado para lanzar el clean");
+            }
+            LocalDateTime operationStart = LocalDateTime.now();
+            if (session.logDirectory() == null) session.setLogDirectory(createLogDirectory(session.id(), operationStart));
+            session.start(operation, markets);
+            session.setOperationLogFile(createOperationLogFile(session, operationStart));
+            String logId = logId(session.operationLogFile());
+            logRepository.create(logId, "descuadre-grids", operationStart.format(LOG_DATE),
+                    session.logDirectory().getFileName().toString(), session.operationLogFile().getFileName().toString(),
+                    operation.name(), markets.stream().map(GridMarket::name).toList(), java.time.Instant.now());
+            log(session, "INFO", "Sesion operativa iniciada. Logs almacenados en H2");
+            executor.submit(() -> execute(session));
+            return session;
+        } catch (RuntimeException exception) {
+            session.fail();
             operationRunning.set(false);
-            throw new IllegalArgumentException("Selecciona al menos un mercado para lanzar el clean");
+            throw exception;
         }
-        LocalDateTime operationStart = LocalDateTime.now();
-        if (session.logDirectory() == null) session.setLogDirectory(createLogDirectory(session.id(), operationStart));
-        session.start(operation, markets);
-        session.setOperationLogFile(createOperationLogFile(session, operationStart));
-        String logId = logId(session.operationLogFile());
-        logRepository.create(logId, "descuadre-grids", operationStart.format(LOG_DATE),
-                session.logDirectory().getFileName().toString(), session.operationLogFile().getFileName().toString(),
-                operation.name(), markets.stream().map(GridMarket::name).toList(), java.time.Instant.now());
-        log(session, "INFO", "Sesion operativa iniciada. Logs almacenados en H2");
-        executor.submit(() -> execute(session));
-        return session;
     }
 
     public GridCountsResponse counts() {
-        String activeNotIndexed = "SELECT COUNT(1) FROM SALESMANAGER.PRODUCT_ITX_GROUP_ELEMENTS pige "
+        return new GridCountsResponse(activeNotIndexedCount(), inactiveIndexedCount(),
+                groupsWithoutActiveProductsCount());
+    }
+
+    public long activeNotIndexedCount() {
+        return count("SELECT COUNT(1) FROM SALESMANAGER.PRODUCT_ITX_GROUP_ELEMENTS pige "
                 + "INNER JOIN SALESMANAGER.PRODUCT_ITX pi ON pige.PRODUCT_ID = pi.PRODUCT_ID "
-                + "WHERE pi.PRODUCT_STATE = 'ACTIVE' AND pige.ENABLED = 0";
-        String inactiveIndexed = "SELECT COUNT(1) FROM SALESMANAGER.PRODUCT_ITX_GROUP_ELEMENTS pige "
+                + "WHERE pi.PRODUCT_STATE = 'ACTIVE' AND pige.ENABLED = 0");
+    }
+
+    public long inactiveIndexedCount() {
+        return count("SELECT COUNT(1) FROM SALESMANAGER.PRODUCT_ITX_GROUP_ELEMENTS pige "
                 + "INNER JOIN SALESMANAGER.PRODUCT_ITX pi ON pige.PRODUCT_ID = pi.PRODUCT_ID "
-                + "WHERE pi.PRODUCT_STATE <> 'ACTIVE' AND pige.ENABLED = 1";
-        String groupsWithoutActive = "SELECT COUNT(1) FROM SALESMANAGER.PRODUCT_ITX_GROUP pig "
+                + "WHERE pi.PRODUCT_STATE <> 'ACTIVE' AND pige.ENABLED = 1");
+    }
+
+    public long groupsWithoutActiveProductsCount() {
+        return count("SELECT COUNT(1) FROM SALESMANAGER.PRODUCT_ITX_GROUP pig "
                 + "INNER JOIN SALESMANAGER.GRID_ITX_GROUP_ELEMENTS gige "
                 + "ON pig.PRODUCT_GROUP_ID = gige.PRODUCT_ITX_GROUP_PRODUCT_GROUP_ID "
                 + "INNER JOIN SALESMANAGER.PRODUCT_ITX_GROUP_ELEMENTS pige "
                 + "ON pig.PRODUCT_GROUP_ID = pige.PRODUCT_GROUP_ID "
                 + "WHERE NOT EXISTS (SELECT 1 FROM SALESMANAGER.PRODUCT_ITX_GROUP_ELEMENTS sub_ge "
                 + "JOIN SALESMANAGER.PRODUCT_ITX sub_p ON sub_ge.PRODUCT_ID = sub_p.PRODUCT_ID "
-                + "WHERE sub_ge.PRODUCT_GROUP_ID = pig.PRODUCT_GROUP_ID AND sub_p.PRODUCT_STATE = 'ACTIVE')";
+                + "WHERE sub_ge.PRODUCT_GROUP_ID = pig.PRODUCT_GROUP_ID AND sub_p.PRODUCT_STATE = 'ACTIVE')");
+    }
+
+    private long count(String sql) {
         try (Connection connection = connectionFactory.open(); Statement statement = connection.createStatement()) {
-            return new GridCountsResponse(count(statement, activeNotIndexed), count(statement, inactiveIndexed),
-                    count(statement, groupsWithoutActive));
+            return count(statement, sql);
         } catch (Exception exception) {
-            throw new IllegalStateException("No se pudieron obtener los conteos de grids", exception);
+            throw new IllegalStateException("No se pudo obtener el conteo de grids", exception);
         }
     }
 
@@ -156,19 +176,19 @@ public class GridTaskService {
             return;
         }
 
-        List<Long> allProductIds = rows.stream().map(ActiveRow::productId).distinct().toList();
-        logIds(session, "INFO", "PRODUCT_ID detectados: " + allProductIds, "PRODUCT_ID", allProductIds);
-        String updateSql = "UPDATE SALESMANAGER.PRODUCT_ITX_GROUP_ELEMENTS SET ENABLED = 1 WHERE PRODUCT_ID IN ("
-                + ids(allProductIds) + ")";
-        update(updateSql, session, "productos activados");
         Map<Long, List<Long>> products = new LinkedHashMap<>();
         Map<Long, List<Long>> groups = new LinkedHashMap<>();
         rows.forEach(row -> {
             products.computeIfAbsent(row.merchantId(), ignored -> new ArrayList<>()).add(row.productId());
             groups.computeIfAbsent(row.merchantId(), ignored -> new ArrayList<>()).add(row.groupId());
         });
+        Map<Long, Integer> storeIds = new LinkedHashMap<>();
+        products.keySet().forEach(merchant -> storeIds.put(merchant,
+                GridMarket.externalStoreIdForMerchant(merchant)));
+        List<Long> allProductIds = rows.stream().map(ActiveRow::productId).distinct().toList();
+        logIds(session, "INFO", "PRODUCT_ID detectados: " + allProductIds, "PRODUCT_ID", allProductIds);
         for (Map.Entry<Long, List<Long>> entry : products.entrySet()) {
-            int storeId = GridMarket.externalStoreIdForMerchant(entry.getKey());
+            int storeId = storeIds.get(entry.getKey());
             List<Long> productIds = entry.getValue().stream().distinct().toList();
             List<Long> groupIds = groups.get(entry.getKey()).stream().distinct().toList();
             log(session, "INFO", ">> Merchant " + entry.getKey() + " (externalStoreId=" + storeId + ")",
@@ -176,12 +196,17 @@ public class GridTaskService {
                             "EXTERNAL_STORE_ID", strings(List.of((long) storeId))));
             logIds(session, "INFO", "Productos a indexar: " + productIds, "PRODUCT_ID", productIds);
             logIds(session, "INFO", "Grupos a indexar: " + groupIds, "PRODUCT_GROUP_ID", groupIds);
-            if (indexBatches(session, "index-by-id-list", productIds,
-                    batch -> importerClient.indexProducts(storeId, batch))) {
+            update("UPDATE SALESMANAGER.PRODUCT_ITX_GROUP_ELEMENTS SET ENABLED = 1 WHERE PRODUCT_ID IN ("
+                    + ids(productIds) + ")", session, "productos activados");
+            try {
+                indexBatches(session, "index-by-id-list", productIds,
+                        batch -> importerClient.indexProducts(storeId, batch));
                 indexBatches(session, "index-groups-by-id-list", groupIds,
                         batch -> importerClient.indexGroups(storeId, batch));
-            } else {
-                log(session, "WARN", "index-groups-by-id-list omitido para el store " + storeId);
+            } catch (Exception exception) {
+                update("UPDATE SALESMANAGER.PRODUCT_ITX_GROUP_ELEMENTS SET ENABLED = 0 WHERE PRODUCT_ID IN ("
+                        + ids(productIds) + ")", session, "productos restaurados tras fallo de Importer");
+                throw exception;
             }
         }
     }
@@ -241,17 +266,18 @@ public class GridTaskService {
                     + " / " + market.storeName() + ")", Map.of("EXTERNAL_STORE_ID",
                     strings(List.of((long) market.externalStoreId()))));
             log(session, "INFO", "[clean-product-index] Iniciando (timeout 60 min)...");
-            String productResponse = callWithKeepAlive(session, "clean-product-index",
-                    () -> importerClient.cleanProducts(market.externalStoreId())).trim();
+            String productResponse = importerClient.cleanProducts(market.externalStoreId()).trim();
             log(session, "INFO", "[clean-product-index] Respuesta: " + productResponse);
             if (!"ok".equalsIgnoreCase(productResponse)) {
                 log(session, "WARN", "[clean-product-index] Respuesta inesperada; se omite clean-group-index.");
                 continue;
             }
             log(session, "INFO", "[clean-product-index] OK");
+            log(session, "INFO", "Esperando " + CLEAN_SETTLE_SECONDS
+                    + "s antes de clean-group-index para evitar solapamientos.");
+            TimeUnit.SECONDS.sleep(CLEAN_SETTLE_SECONDS);
             log(session, "INFO", "[clean-group-index] Iniciando (timeout 60 min)...");
-            String groupResponse = callWithKeepAlive(session, "clean-group-index",
-                    () -> importerClient.cleanGroups(market.externalStoreId())).trim();
+            String groupResponse = importerClient.cleanGroups(market.externalStoreId()).trim();
             log(session, "INFO", "[clean-group-index] Respuesta: " + groupResponse);
             if ("ok".equalsIgnoreCase(groupResponse)) log(session, "INFO", "[clean-group-index] OK");
             else log(session, "WARN", "[clean-group-index] Respuesta inesperada.");
@@ -285,40 +311,32 @@ public class GridTaskService {
         }
     }
 
-    private boolean indexBatches(GridTaskSession session, String endpoint, List<Long> values, ImportCall call) {
+    private void indexBatches(GridTaskSession session, String endpoint, List<Long> values, ImportCall call)
+            throws Exception {
         List<Long> uniqueValues = values.stream().distinct().toList();
         int total = (uniqueValues.size() + BATCH_SIZE - 1) / BATCH_SIZE;
         for (int from = 0, number = 1; from < uniqueValues.size(); from += BATCH_SIZE, number++) {
             List<Long> batch = uniqueValues.subList(from, Math.min(from + BATCH_SIZE, uniqueValues.size()));
-            try {
-                log(session, "INFO", endpoint + " lote " + number + "/" + total + " (" + batch.size() + " IDs)");
-                String identifierType = endpoint.startsWith("index-groups") ? "PRODUCT_GROUP_ID" : "PRODUCT_ID";
-                logIds(session, "INFO", endpoint + " IDs enviados: " + batch, identifierType, batch);
-                String response = call.execute(batch).trim();
-                log(session, "INFO", endpoint + " lote " + number + "/" + total + " respuesta: " + response);
-                if (!"ok".equalsIgnoreCase(response)) {
-                    log(session, "WARN", endpoint + " devolvio: " + response);
-                    return false;
-                }
-                log(session, "INFO", endpoint + " lote " + number + "/" + total + " OK");
-            } catch (Exception exception) {
-                log(session, "ERROR", endpoint + " fallo: " + safeMessage(exception));
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private String callWithKeepAlive(GridTaskSession session, String label, LongCall call) throws Exception {
-        try (ExecutorService cleanExecutor = Executors.newVirtualThreadPerTaskExecutor()) {
-            Future<String> future = cleanExecutor.submit(call::execute);
-            long started = System.nanoTime();
-            while (true) {
+            for (int attempt = 1; ; attempt++) {
                 try {
-                    return future.get(30, TimeUnit.SECONDS);
-                } catch (TimeoutException ignored) {
-                    log(session, "INFO", "[" + label + "] En curso... " + elapsedSeconds(started)
-                            + "s transcurridos.");
+                    log(session, "INFO", endpoint + " lote " + number + "/" + total
+                            + " (" + batch.size() + " IDs)");
+                    String identifierType = endpoint.startsWith("index-groups")
+                            ? "PRODUCT_GROUP_ID" : "PRODUCT_ID";
+                    logIds(session, "INFO", endpoint + " IDs enviados: " + batch, identifierType, batch);
+                    String response = call.execute(batch).trim();
+                    log(session, "INFO", endpoint + " lote " + number + "/" + total
+                            + " respuesta: " + response);
+                    if (!"ok".equalsIgnoreCase(response)) {
+                        throw new IllegalStateException(endpoint + " devolvio una respuesta inesperada: " + response);
+                    }
+                    log(session, "INFO", endpoint + " lote " + number + "/" + total + " OK");
+                    break;
+                } catch (GridImporterException exception) {
+                    if (exception.statusCode() != 409 || attempt > CONFLICT_RETRIES) throw exception;
+                    log(session, "WARN", endpoint + " ocupado (HTTP 409). Reintento " + attempt + "/"
+                            + CONFLICT_RETRIES + " en " + CONFLICT_RETRY_SECONDS + "s.");
+                    TimeUnit.SECONDS.sleep(CONFLICT_RETRY_SECONDS);
                 }
             }
         }
@@ -358,7 +376,7 @@ public class GridTaskService {
 
     private static Path createOperationLogFile(GridTaskSession session, LocalDateTime operationStart) {
         String prefix = operationStart.format(LOG_FILE_TIME) + "-" + session.operation().name().toLowerCase();
-        return session.logDirectory().resolve(prefix + ".jsonl");
+        return session.logDirectory().resolve(prefix + "-" + UUID.randomUUID().toString().substring(0, 8) + ".jsonl");
     }
 
     private static String ids(List<Long> values) {
@@ -385,5 +403,4 @@ public class GridTaskService {
 
     private record ActiveRow(long productId, long groupId, long merchantId) { }
     @FunctionalInterface private interface ImportCall { String execute(List<Long> ids) throws Exception; }
-    @FunctionalInterface private interface LongCall { String execute() throws Exception; }
 }

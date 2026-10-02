@@ -19,7 +19,7 @@
     <properties>
         <java.version>21</java.version>
         <aws.sdk.version>2.31.16</aws.sdk.version>
-        <frontend.directory>${project.basedir}/frontend</frontend.directory>
+        <frontend.directory>${project.basedir}/../frontend</frontend.directory>
     </properties>
 
     <dependencyManagement>

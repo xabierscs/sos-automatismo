@@ -21,7 +21,7 @@ public enum GridMarket {
             case 600 -> GB.externalStoreId;
             case 700 -> EK.externalStoreId;
             case 853 -> US.externalStoreId;
-            default -> (int) merchantId;
+            default -> throw new IllegalArgumentException("Merchant no soportado para grids: " + merchantId);
         };
     }
 }

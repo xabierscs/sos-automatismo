@@ -63,10 +63,19 @@ class GridTaskControllerTest {
     @Test
     void readsGridCounts() throws Exception {
         when(service.counts()).thenReturn(new GridCountsResponse(3, 2, 1));
+        when(service.activeNotIndexedCount()).thenReturn(3L);
+        when(service.inactiveIndexedCount()).thenReturn(2L);
+        when(service.groupsWithoutActiveProductsCount()).thenReturn(1L);
 
         mockMvc.perform(get("/api/descuadre-grids/sessions/counts"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.activeNotIndexed").value(3))
                 .andExpect(jsonPath("$.groupsWithoutActiveProducts").value(1));
+        mockMvc.perform(get("/api/descuadre-grids/sessions/counts/active-not-indexed"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$").value(3));
+        mockMvc.perform(get("/api/descuadre-grids/sessions/counts/inactive-indexed"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$").value(2));
+        mockMvc.perform(get("/api/descuadre-grids/sessions/counts/groups-without-active-products"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$").value(1));
     }
 }

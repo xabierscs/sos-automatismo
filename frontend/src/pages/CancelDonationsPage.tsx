@@ -25,6 +25,7 @@ export function CancelDonationsPage() {
   const [error, setError] = useState("");
   const active =
     execution?.status === "PENDING" || execution?.status === "RUNNING";
+  const allSelected = orders.length > 0 && selected.size === orders.length;
 
   useEffect(() => {
     if (!active || !execution) return;
@@ -89,12 +90,20 @@ export function CancelDonationsPage() {
   }
 
   function toggle(orderId: string) {
+    if (active) return;
     setSelected((current) => {
       const next = new Set(current);
       if (next.has(orderId)) next.delete(orderId);
       else next.add(orderId);
       return next;
     });
+  }
+
+  function toggleAll() {
+    if (active) return;
+    setSelected(
+      allSelected ? new Set() : new Set(orders.map((order) => order.orderId)),
+    );
   }
 
   return (
@@ -184,6 +193,23 @@ export function CancelDonationsPage() {
               {selected.size} / {orders.length} SELECCIONADOS
             </span>
           </div>
+          <div className="selection-toolbar">
+            <div>
+              <span>SELECCIÓN</span>
+              <strong>
+                {String(selected.size).padStart(2, "0")} /{" "}
+                {String(orders.length).padStart(2, "0")}
+              </strong>
+            </div>
+            <button
+              className="secondary"
+              type="button"
+              onClick={toggleAll}
+              disabled={active}
+            >
+              {allSelected ? "DESELECCIONAR TODOS" : "SELECCIONAR TODOS"}
+            </button>
+          </div>
           <div className="donation-list">
             {orders.map((order, index) => {
               const result = execution?.results.find(
@@ -193,15 +219,20 @@ export function CancelDonationsPage() {
                 execution?.currentOrderId === order.orderId && active;
               return (
                 <article
-                  className={`donation-card ${current ? "donation-current" : ""}`}
+                  className={`donation-card${active ? "" : " donation-card-selectable"}${selected.has(order.orderId) ? " donation-card-selected" : ""}${current ? " donation-current" : ""}`}
                   key={order.orderId}
+                  onClick={() => toggle(order.orderId)}
                 >
-                  <label className="donation-select">
+                  <label
+                    className="donation-select"
+                    onClick={(event) => event.stopPropagation()}
+                  >
                     <input
                       type="checkbox"
                       checked={selected.has(order.orderId)}
                       onChange={() => toggle(order.orderId)}
                       disabled={active}
+                      aria-label={`Seleccionar donación ${order.orderId}`}
                     />
                     <span>{String(index + 1).padStart(2, "0")}</span>
                   </label>

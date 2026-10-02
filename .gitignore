@@ -1,5 +1,5 @@
 # Build outputs and dependencies
-target/
+backend/target/
 frontend/node_modules/
 frontend/dist/
 frontend/*.tsbuildinfo

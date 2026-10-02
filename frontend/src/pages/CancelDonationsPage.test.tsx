@@ -47,6 +47,52 @@ describe("CancelDonationsPage", () => {
     ).toBeDisabled();
   });
 
+  it("selects donations from the whole card and supports selecting all", async () => {
+    const donations = ["111200000007364", "111200000007715"];
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const orderId = JSON.parse(String(init?.body)).orderIds[0];
+      return Promise.resolve(
+        new Response(
+          JSON.stringify([
+            {
+              orderId,
+              storeId: "10701",
+              status: "CANCELED",
+              creditId: null,
+              createdDate: "",
+              updatedDate: "",
+              marketIso: "ES",
+              donationType: "ONLINE",
+            },
+          ]),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    });
+    render(<CancelDonationsPage />);
+    fireEvent.change(screen.getByLabelText("IDs de pedidos"), {
+      target: { value: donations.join(" ") },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "CONSULTAR PEDIDOS" }));
+
+    const firstCheckbox = await screen.findByLabelText(
+      `Seleccionar donación ${donations[0]}`,
+    );
+    fireEvent.click(firstCheckbox.closest("article")!);
+    expect(firstCheckbox).toBeChecked();
+
+    fireEvent.click(screen.getByRole("button", { name: "SELECCIONAR TODOS" }));
+    expect(
+      screen.getByLabelText(`Seleccionar donación ${donations[0]}`),
+    ).toBeChecked();
+    expect(
+      screen.getByLabelText(`Seleccionar donación ${donations[1]}`),
+    ).toBeChecked();
+    expect(
+      screen.getByRole("button", { name: "DESELECCIONAR TODOS" }),
+    ).toBeInTheDocument();
+  });
+
   it("shows non-blocking progress while inspecting orders sequentially", async () => {
     let resolveFirst: ((response: Response) => void) | undefined;
     vi.spyOn(globalThis, "fetch").mockImplementationOnce(

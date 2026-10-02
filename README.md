@@ -113,7 +113,7 @@ configure-credentials.bat
 5. Compile frontend y backend, ejecute todos los tests y genere el JAR:
 
 ```bat
-mvn clean package
+mvn -f backend/pom.xml clean package
 ```
 
 6. Inicie la aplicación:
@@ -122,9 +122,9 @@ mvn clean package
 run.bat
 ```
 
-No es necesario ejecutar manualmente `npm ci` ni `npm run build` antes de Maven: `mvn clean package`
+No es necesario ejecutar manualmente `npm ci` ni `npm run build` antes de Maven: `mvn -f backend/pom.xml clean package`
 ejecuta la instalación, los tests y el build del frontend, copia `frontend/dist`, ejecuta los tests Java y
-genera `target/sos-automatismo.jar`.
+genera `backend/target/sos-automatismo.jar`.
 
 Para trabajar únicamente con el frontend puede usarse `install-frontend.bat` o ejecutar los comandos npm
 desde `frontend`, pero esto no sustituye el empaquetado final de Maven.
@@ -138,7 +138,7 @@ La ruta `/` redirige a `/home`; la API JSON bajo `/api/**` es de uso interno del
 Al pulsar `Ctrl+C` o cerrar la consola, el launcher detiene la JVM, los túneles SSM y los puertos usados.
 
 Después de modificar código es necesario cerrar la instancia anterior, ejecutar de nuevo
-`mvn clean package`, lanzar `run.bat` y recargar el navegador con `Ctrl+F5`. Una recarga del navegador
+`mvn -f backend/pom.xml clean package`, lanzar `run.bat` y recargar el navegador con `Ctrl+F5`. Una recarga del navegador
 no actualiza un JAR que ya estaba en ejecución.
 
 ### Actualizar una instalación existente
@@ -146,7 +146,7 @@ no actualiza un JAR que ya estaba en ejecución.
 Si el proyecto ya estaba configurado y solo se quiere incorporar una nueva versión:
 
 1. Cierre la consola en la que se está ejecutando `run.bat` y espere a que termine la JVM.
-2. Ejecute `mvn clean package` desde la raíz del proyecto.
+2. Ejecute `mvn -f backend/pom.xml clean package` desde la raíz del proyecto.
 3. Ejecute `run.bat`.
 4. Recargue el navegador con `Ctrl+F5`.
 
@@ -171,11 +171,11 @@ se abren túneles y se validan las dependencias.
 
 ### Problemas frecuentes
 
-- Si Maven muestra que no puede borrar `target` o `target/sos-automatismo.jar`, la aplicación anterior sigue
+- Si Maven muestra que no puede borrar `backend/target` o `backend/target/sos-automatismo.jar`, la aplicación anterior sigue
   ejecutándose. Cierre la consola de `run.bat`, compruebe que el puerto `18080` queda libre y repita
-  `mvn clean package`.
-- Si `run.bat` indica que no encuentra `target/sos-automatismo.jar`, primero debe terminar correctamente
-  `mvn clean package`.
+  `mvn -f backend/pom.xml clean package`.
+- Si `run.bat` indica que no encuentra `backend/target/sos-automatismo.jar`, primero debe terminar correctamente
+  `mvn -f backend/pom.xml clean package`.
 - Si el frontend no refleja la última versión pero el build fue correcto, use `Ctrl+F5` para evitar la caché
   del navegador.
 - Si Cancelar Donaciones informa de una credencial ausente, configure la categoría exacta indicada en el
@@ -196,7 +196,7 @@ No se debe copiar `run.bat` de forma aislada al Escritorio.
 Para una validación sin intentar AWS/túneles:
 
 ```bat
-java -jar target\sos-automatismo.jar --sos.connections.auto-start=false
+java -jar backend\target\sos-automatismo.jar --sos.connections.auto-start=false
   curl http://127.0.0.1:18080/api/system/status
 ```
 
