@@ -26,10 +26,13 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 @Service
 public class GridTaskService {
+    private static final Logger LOGGER = LoggerFactory.getLogger(GridTaskService.class);
     private static final int BATCH_SIZE = 10;
     private static final int CONFLICT_RETRIES = 3;
     private static final long CONFLICT_RETRY_SECONDS = 30;
@@ -76,12 +79,10 @@ public class GridTaskService {
             LocalDateTime operationStart = LocalDateTime.now();
             if (session.logDirectory() == null) session.setLogDirectory(createLogDirectory(session.id(), operationStart));
             session.start(operation, markets);
-            session.setOperationLogFile(createOperationLogFile(session, operationStart));
-            String logId = logId(session.operationLogFile());
-            logRepository.create(logId, "descuadre-grids", operationStart.format(LOG_DATE),
-                    session.logDirectory().getFileName().toString(), session.operationLogFile().getFileName().toString(),
-                    operation.name(), markets.stream().map(GridMarket::name).toList(), java.time.Instant.now());
-            log(session, "INFO", "Sesion operativa iniciada. Logs almacenados en H2");
+            if (operation == Operation.CUADRE) registerPersistentLog(session, operationStart);
+            log(session, "INFO", operation == Operation.CUADRE
+                    ? "Sesion operativa iniciada. Logs almacenados en H2"
+                    : "Sesion operativa iniciada. Logs disponibles durante la ejecucion");
             executor.submit(() -> execute(session));
             return session;
         } catch (RuntimeException exception) {
@@ -141,9 +142,9 @@ public class GridTaskService {
             log(session, "INFO", "Operacion completada en " + elapsedSeconds(started) + "s.");
             session.complete();
         } catch (Exception exception) {
+            session.fail();
             log(session, "ERROR", "Operacion cancelada tras " + elapsedSeconds(started) + "s: "
                     + exception.getClass().getSimpleName() + " - " + safeMessage(exception));
-            session.fail();
         } finally {
             operationRunning.set(false);
         }
@@ -362,8 +363,27 @@ public class GridTaskService {
     private void log(GridTaskSession session, String level, String message,
                      Map<String, List<String>> identifiers) {
         long sequence = session.addLog(level, message, identifiers);
-        logRepository.append(logId(logFile(session)), sequence, java.time.Instant.now(), level, message, identifiers,
-                session.markets().stream().map(GridMarket::name).toList());
+        if (session.operation() != Operation.CUADRE || session.operationLogFile() == null) return;
+        try {
+            logRepository.append(logId(logFile(session)), sequence, java.time.Instant.now(), level, message, identifiers,
+                    session.markets().stream().map(GridMarket::name).toList());
+        } catch (RuntimeException exception) {
+            session.setOperationLogFile(null);
+            LOGGER.error("No se pudo persistir el log del cuadre {}", session.id(), exception);
+        }
+    }
+
+    private void registerPersistentLog(GridTaskSession session, LocalDateTime operationStart) {
+        Path operationLogFile = createOperationLogFile(session, operationStart);
+        try {
+            logRepository.create(logId(operationLogFile), "descuadre-grids",
+                    operationStart.format(LOG_DATE), session.logDirectory().getFileName().toString(),
+                    operationLogFile.getFileName().toString(), session.operation().name(),
+                    session.markets().stream().map(GridMarket::name).toList(), java.time.Instant.now());
+            session.setOperationLogFile(operationLogFile);
+        } catch (RuntimeException exception) {
+            LOGGER.error("No se pudo crear el log persistente del cuadre {}", session.id(), exception);
+        }
     }
 
     private static List<String> strings(List<Long> values) {
