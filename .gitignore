@@ -8,7 +8,7 @@ frontend/coverage/
 
 # Runtime data and generated operational files
 result/
-logs/
+/logs/
 *.log
 *.jsonl
 *.mv.db
